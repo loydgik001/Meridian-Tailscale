@@ -1,5 +1,19 @@
 # Meridian-Tailscale 更新日志 / Changelog
 
+## v0.1.1
+
+### 中文
+
+- 端口共享时改用 TCP 传输较大的 UDP 数据报。
+- 房主缺少有效的 UDP 回传地址时，改用 TCP 发送回复。
+- 修复半关闭的 TCP 连接长期占用转发名额的问题。
+
+### English
+
+- Port sharing now carries large UDP datagrams over TCP.
+- Hosts now send replies over TCP when the UDP return address is missing or stale.
+- Fixed half-closed TCP connections holding relay slots indefinitely.
+
 ## v0.1.0
 
 ### 中文

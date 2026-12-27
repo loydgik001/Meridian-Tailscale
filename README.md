@@ -30,11 +30,13 @@
 
 [Go 组件](bridge.go)通过 tsnet 传输 TCP 和 UDP。[Rust 插件](src/main.rs)实现房间和邀请码，按 `request.lan` 选择 SDK 的 `lan` 或 `forwarding` 模块。`lan` 与 Steam 虚拟局域网共用，负责地址分配、虚拟网卡和防火墙。
 
-虚拟局域网模式下，加入者用 TCP 握手获得的令牌在 15 秒内完成 UDP 注册，随后每 15 秒发送一次 UDP 保活。超过 1236 字节的局域网数据报改用现有 TCP 连接的二进制帧传输。详见[房间协议](src/room.rs)。
+端口共享和虚拟局域网两种模式下，超过 1236 字节的 SDK 数据报帧都通过现有 TCP 连接传输。端口共享模式的帧包含 7 字节的转发头，因此游戏的 UDP 载荷超过 1229 字节时就会改走 TCP。若房主尚未收到加入者的首个 UDP 包，或已连续 60 秒未收到该玩家的 UDP 包，也会通过 TCP 回复。详见[房间协议](src/room.rs)。
+
+虚拟局域网模式下，加入者用 TCP 握手获得的令牌在 15 秒内完成 UDP 注册，随后每 15 秒发送一次 UDP 保活。
 
 ## 构建
 
-在 Windows x64 上安装 Rust MSVC 工具链（1.89 或更高版本）、Go 1.27.4 和 PowerShell 7。将 [Meridian](https://github.com/loydgik001/Meridian) 的 `v0.1.0` 版本与本项目检出到同一父目录。构建时从 `../Meridian/crates/sdk` 引用公共 SDK。
+在 Windows x64 上安装 Rust MSVC 工具链（1.89 或更高版本）、Go 1.27.4 和 PowerShell 7。将 [Meridian](https://github.com/loydgik001/Meridian) 的 `v0.1.1` 版本与本项目检出到同一父目录。构建时从 `../Meridian/crates/sdk` 引用公共 SDK。
 
 在仓库根目录运行 `pwsh -File ./build.ps1`，生成 `dist/tailscale/` 和 `dist/Meridian-Tailscale-windows-x64.zip`。[构建脚本](build.ps1)会编译 SDK 的 `lan_adapter.exe`，将其与 SDK 自带的 `wintun.dll` 和 `LICENSE.txt` 一起放入插件目录。
 
@@ -76,11 +78,13 @@ Extract the ZIP into `%LOCALAPPDATA%\Meridian\plugins` so the folder contains `t
 
 The [Go helper](bridge.go) carries TCP and UDP over tsnet. The [Rust plugin](src/main.rs) handles rooms and invites, using `request.lan` to choose the SDK’s `lan` or `forwarding` module. Steam virtual LAN uses the same `lan` module for address assignment, the virtual adapter and the firewall.
 
-In virtual LAN mode, guests register the UDP path within 15 seconds using a token from the TCP handshake. They then send a UDP keepalive every 15 seconds. LAN datagrams over 1236 bytes travel in binary frames on the existing TCP connection. See the [room protocol](src/room.rs).
+In both port sharing and virtual LAN modes, SDK datagram frames larger than 1236 bytes travel over the existing TCP connection. Port sharing adds a 7-byte forwarding header, so game UDP payloads larger than 1229 bytes use TCP. The host also replies over TCP if it has yet to receive a guest’s first UDP packet or if 60 seconds have passed since that guest’s last UDP packet. See the [room protocol](src/room.rs).
+
+In virtual LAN mode, guests register the UDP path within 15 seconds using a token from the TCP handshake. They then send a UDP keepalive every 15 seconds.
 
 ### Build
 
-Install the Rust MSVC toolchain (1.89 or later), Go 1.27.4 and PowerShell 7 on Windows x64. Check out [Meridian](https://github.com/loydgik001/Meridian) at `v0.1.0` alongside this project. The build uses the SDK at `../Meridian/crates/sdk`.
+Install the Rust MSVC toolchain (1.89 or later), Go 1.27.4 and PowerShell 7 on Windows x64. Check out [Meridian](https://github.com/loydgik001/Meridian) at `v0.1.1` alongside this project. The build uses the SDK at `../Meridian/crates/sdk`.
 
 Run `pwsh -File ./build.ps1` from the repository root to produce `dist/tailscale/` and `dist/Meridian-Tailscale-windows-x64.zip`. The [build script](build.ps1) compiles `lan_adapter.exe` from the SDK and packages it alongside the SDK’s `wintun.dll` and `LICENSE.txt` in the plugin directory.
 

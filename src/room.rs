@@ -14,7 +14,7 @@ use tokio::{
     },
     sync::{mpsc, oneshot},
     task::JoinSet,
-    time::{MissedTickBehavior, interval, timeout},
+    time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
 const MAX_CLIENTS: usize = 256;
@@ -22,6 +22,8 @@ const WAIT: Duration = Duration::from_secs(15);
 type Token = [u8; 16];
 // tsnet's IPv4 MTU minus the IP and UDP headers and the per-link token.
 const UDP_PAYLOAD: usize = 1280 - 20 - 8 - size_of::<Token>();
+// Stop using a learned return address before the bridge's 90 s UDP idle timeout.
+const UDP_RETURN_WINDOW: Duration = Duration::from_secs(60);
 const LAN_PREFIX: &str = "TSL1";
 const PORTS_PREFIX: &str = "TS1";
 
@@ -117,7 +119,6 @@ async fn write_frame(socket: &mut WriteHalf<'_>, frame: &[u8]) -> io::Result<()>
 async fn relay(
     mut socket: TcpStream,
     token: Token,
-    lan: bool,
     incoming: mpsc::Sender<Vec<u8>>,
     mut outgoing: mpsc::Receiver<Packet>,
     datagrams: mpsc::Sender<(Token, Vec<u8>)>,
@@ -140,8 +141,8 @@ async fn relay(
             let bytes = tokio::select! {
                 _ = heartbeat.tick() => Vec::new(),
                 packet = outgoing.recv() => match packet {
-                    // Oversized virtual IP packets use the same framed stream as assignments.
-                    Some(Packet::Datagram(data)) if lan && data.len() > UDP_PAYLOAD => data,
+                    // Both forwarded UDP messages and virtual IP packets can exceed tsnet's MTU.
+                    Some(Packet::Datagram(data)) if data.len() > UDP_PAYLOAD => data,
                     Some(Packet::Datagram(data)) => {
                         let _ = datagrams.try_send((token, data));
                         continue;
@@ -166,7 +167,8 @@ async fn relay(
 }
 
 struct Route {
-    peer: Option<SocketAddr>,
+    peer: Option<(SocketAddr, Instant)>,
+    stream: mpsc::WeakSender<Packet>,
     incoming: mpsc::Sender<Vec<u8>>,
     registration: Option<oneshot::Sender<()>>,
 }
@@ -206,7 +208,8 @@ impl Router {
         self.routes.insert(
             token,
             Route {
-                peer,
+                peer: peer.map(|addr| (addr, Instant::now())),
+                stream: link.tx.downgrade(),
                 incoming: incoming.clone(),
                 registration: lan.then_some(registration),
             },
@@ -220,7 +223,7 @@ impl Router {
             }
             Ok(link)
         };
-        let transport = relay(socket, token, lan, incoming, outgoing, self.send.clone());
+        let transport = relay(socket, token, incoming, outgoing, self.send.clone());
         (establish, transport)
     }
 
@@ -247,21 +250,27 @@ impl Router {
                             if guest_token.is_none() && self.socket.send_to(token, peer).await.is_err() {
                                 continue;
                             }
-                            route.peer = Some(peer);
+                            route.peer = Some((peer, Instant::now()));
                             if let Some(registered) = route.registration.take() {
                                 let _ = registered.send(());
                             }
                         } else if route.registration.is_none() {
                             // The bridge can reassign the source port after its UDP idle timeout.
-                            route.peer = Some(peer);
+                            route.peer = Some((peer, Instant::now()));
                             let _ = route.incoming.try_send(data.to_vec());
                         }
                     }
                 }
                 Some((token, data)) = self.replies.recv() => {
-                    if let Some(peer) = self.routes.get(&token).and_then(|route| route.peer) {
+                    let Some(route) = self.routes.get(&token) else { continue; };
+                    if let Some((peer, seen)) = route.peer
+                        && (guest_token.is_some() || seen.elapsed() < UDP_RETURN_WINDOW)
+                    {
                         let packet = [token.as_slice(), data.as_slice()].concat();
                         let _ = self.socket.send_to(&packet, peer).await;
+                    } else if let Some(stream) = route.stream.upgrade() {
+                        // A large request may arrive over TCP before the host learns any UDP peer.
+                        let _ = stream.try_send(Packet::Reliable(data));
                     }
                 }
             }

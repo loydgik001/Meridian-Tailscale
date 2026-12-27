@@ -87,6 +87,10 @@ func relay(a, b net.Conn) {
 	go copyTo(a, b)
 	go copyTo(b, a)
 	<-done
+	// Drain a final reply, but don't let a half-open peer keep a relay slot forever.
+	deadline := time.Now().Add(15 * time.Second)
+	a.SetDeadline(deadline)
+	b.SetDeadline(deadline)
 	<-done
 }
 

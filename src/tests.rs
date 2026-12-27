@@ -214,6 +214,17 @@ async fn room_remaps_conflicting_tcp_and_udp_then_revokes_both() {
 
         let first = UdpSocket::bind((LOCAL, 0)).await.unwrap();
         let second = UdpSocket::bind((LOCAL, 0)).await.unwrap();
+        // The first request plus forwarding headers cannot fit in a single UDP packet.
+        // The host must still deliver a small reply before learning a UDP return address.
+        let request = vec![0x5a; 65507];
+        first.send_to(&request, mapped).await.unwrap();
+        let mut received = vec![0; request.len()];
+        let (size, sender) = datagrams.recv_from(&mut received).await.unwrap();
+        assert_eq!(&received[..size], request);
+        datagrams.send_to(b"ok", sender).await.unwrap();
+        let (size, _) = first.recv_from(&mut received).await.unwrap();
+        assert_eq!(&received[..size], b"ok");
+
         for user in [&first, &second] {
             let message = user.local_addr().unwrap().port().to_be_bytes();
             user.send_to(&message, mapped).await.unwrap();

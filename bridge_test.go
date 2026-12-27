@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"tailscale.com/tsnet"
@@ -36,6 +37,23 @@ func must[T any](t *testing.T) func(T, error) T {
 		}
 		return value
 	}
+}
+
+type halfOpenConn struct{ net.Conn }
+
+func (halfOpenConn) CloseWrite() error { return nil }
+
+func TestRelayReleasesHalfOpenPeer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source, client := net.Pipe()
+		defer source.Close()
+		target, peer := net.Pipe()
+		defer target.Close()
+		defer peer.Close()
+		client.Close()
+		// The peer keeps its write half open without ever sending a reply.
+		relay(source, halfOpenConn{target})
+	})
 }
 
 func TestTailnetRelays(t *testing.T) {

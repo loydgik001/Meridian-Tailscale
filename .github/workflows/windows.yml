@@ -23,11 +23,11 @@ jobs:
           path: plugin
           persist-credentials: false
 
-      - name: Check out Meridian SDK v0.1.0
+      - name: Check out Meridian SDK v0.1.1
         uses: actions/checkout@v7
         with:
           repository: loydgik001/Meridian
-          ref: 809dcf7a9976868c4a5088b6f33970c2aab307bd
+          ref: 27e736dcb7a9555f2baf4126399e23bdd91cd50c
           path: Meridian
           persist-credentials: false
 

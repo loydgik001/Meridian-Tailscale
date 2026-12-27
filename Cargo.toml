@@ -1,13 +1,13 @@
 [package]
 name = "meridian_tailscale"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/loydgik001/Meridian-Tailscale"
 publish = false
 
 [dependencies]
-multiplayer_sdk = { path = "../Meridian/crates/sdk", version = "0.1.0", features = ["forwarding", "lan"] }
+multiplayer_sdk = { path = "../Meridian/crates/sdk", version = "0.1.1", features = ["forwarding", "lan"] }
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
