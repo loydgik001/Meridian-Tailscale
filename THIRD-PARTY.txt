@@ -1,0 +1,20 @@
+Meridian-Tailscale — Third-party notices / 第三方声明
+
+Rust dependencies / Rust 依赖许可 · THIRD-PARTY-Rust.txt
+Go and Go modules / Go 与模块许可 · THIRD-PARTY-Go.txt
+
+Meridian SDK 0.1.0 (multiplayer_sdk, lan_adapter.exe)
+  GPL-3.0-only · LICENSE-Meridian.txt
+  https://github.com/loydgik001/Meridian
+
+Tailscale v1.106.8 (tailscale.com/tsnet in meridian_tsnet.exe)
+  Copyright (c) 2020 Tailscale Inc & contributors.
+  BSD-3-Clause · LICENSE-Tailscale.txt
+  https://github.com/tailscale/tailscale/tree/v1.106.8
+  https://github.com/tailscale/tailscale/blob/v1.106.8/LICENSE
+
+Wintun 0.14.1 (wintun.dll, amd64)
+  Copyright © 2018-2021 WireGuard LLC. All Rights Reserved.
+  Prebuilt Binaries License · LICENSE.txt
+  https://www.wintun.net/builds/wintun-0.14.1.zip
+  DLL SHA-256  e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce

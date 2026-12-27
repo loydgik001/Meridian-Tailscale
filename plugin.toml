@@ -1,0 +1,92 @@
+protocol = 1
+icon = "icon.png"
+id = "tailscale"
+version = "0.1.0"
+name = "name"
+description = "description"
+
+[room]
+implementation = "plugin"
+
+[forwarding]
+implementation = "core"
+tcp = true
+udp = true
+approval = true
+remapping = true
+
+[lan]
+implementation = "core"
+default_mtu = 1200
+when = { mode = "lan" }
+
+[entry]
+type = "exe"
+path = "meridian_tailscale.exe"
+
+[account]
+provider = "tailscale"
+name = "provider"
+mode = "managed"
+
+[[fields]]
+key = "mode"
+kind = "choice"
+label = "network_mode"
+scope = "settings"
+default = "ports"
+choices = { ports = "mode_ports", lan = "mode_lan" }
+hint = "hint_mode"
+
+[[fields]]
+key = "invite"
+purpose = "invite_code"
+scope = "room"
+kind = "secret"
+label = "invite"
+role = "join"
+
+[[fields]]
+key = "bindAddress"
+when = { mode = "ports" }
+kind = "text"
+label = "field_bind"
+hint = "hint_bind"
+scope = "settings"
+role = "join"
+group = "group_guest"
+default = "127.0.0.1"
+
+[[fields]]
+key = "autoApprove"
+when = { mode = "ports" }
+kind = "toggle"
+label = "field_approve"
+hint = "hint_approve"
+scope = "settings"
+role = "join"
+group = "group_guest"
+default = "false"
+
+[[fields]]
+key = "rememberApprovals"
+when = { mode = "ports" }
+kind = "toggle"
+label = "field_remember"
+scope = "settings"
+role = "join"
+group = "group_guest"
+default = "true"
+
+[errors]
+modeMismatch = "error_mode_mismatch"
+adapter = "error_adapter"
+elevation = "error_elevation"
+offline = "error_offline"
+unreachable = "error_unreachable"
+invite = "error_invite"
+ports = "error_ports"
+bind = "error_bind"
+busy = "error_busy"
+transport = "error_transport"
+protocol = "error_protocol"

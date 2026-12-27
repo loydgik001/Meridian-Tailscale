@@ -1,0 +1,118 @@
+name: Windows x64 plugin
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+          persist-credentials: false
+
+      - name: Check out Meridian SDK v0.1.0
+        uses: actions/checkout@v7
+        with:
+          repository: loydgik001/Meridian
+          ref: 809dcf7a9976868c4a5088b6f33970c2aab307bd
+          path: Meridian
+          persist-credentials: false
+
+      - name: Validate plugin version and prepare release notes
+        shell: python
+        run: |
+          import os
+          import tomllib
+          from pathlib import Path
+
+          def read(file):
+              return Path(file).read_text(encoding="utf-8")
+
+          manifest = tomllib.loads(read("plugin.toml"))
+          package = tomllib.loads(read("Cargo.toml"))["package"]
+          if manifest["version"] != package["version"]:
+              raise SystemExit("plugin.toml and Cargo.toml versions differ")
+          tag = "v" + manifest["version"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
+              raise SystemExit(f"Expected tag {tag}")
+          notes = read("CHANGELOG.md").split("\n## ")[1]
+          version, _, body = notes.partition("\n")
+          if version != tag or not body.strip():
+              raise SystemExit(f"Missing release notes for {tag}")
+          Path("release-notes.md").write_text(body.strip() + "\n", encoding="utf-8")
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Check Rust formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo +stable test --locked
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: plugin/go.mod
+          cache-dependency-path: plugin/go.sum
+
+      - name: Test tsnet transport
+        env:
+          CGO_ENABLED: '0'
+        run: go test -mod=readonly -tags 'ts_omit_logtail,ts_omit_dns' -timeout 3m ./...
+
+      - name: Build and checksum the plugin
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          ./build.ps1
+          $zip = Get-Item -LiteralPath 'dist/Meridian-Tailscale-windows-x64.zip'
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$($zip.FullName).sha256", "$digest  $($zip.Name)`n")
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v7
+        with:
+          name: Meridian-Tailscale-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            plugin/dist/Meridian-Tailscale-windows-x64.zip
+            plugin/dist/Meridian-Tailscale-windows-x64.zip.sha256
+            plugin/release-notes.md
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Meridian-Tailscale-windows-x64
+
+      - name: Verify package and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum --check Meridian-Tailscale-windows-x64.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Meridian-Tailscale $GITHUB_REF_NAME" --notes-file ../release-notes.md Meridian-Tailscale-windows-x64.zip Meridian-Tailscale-windows-x64.zip.sha256
