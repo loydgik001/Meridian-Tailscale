@@ -1,12 +1,21 @@
 protocol = 1
 icon = "icon.png"
 id = "tailscale"
-version = "0.1.1"
+version = "0.2.0"
 name = "name"
 description = "description"
 
+[invite_prefixes]
+"TS2-" = { mode = "ports" }
+"TSL2-" = { mode = "lan" }
+
 [room]
-implementation = "plugin"
+implementation = "core"
+members = true
+latency = true
+chat = true
+password = true
+moderation = true
 
 [forwarding]
 implementation = "core"
@@ -47,6 +56,61 @@ label = "invite"
 role = "join"
 
 [[fields]]
+key = "roomName"
+purpose = "room_name"
+live = true
+kind = "text"
+label = "field_room_name"
+hint = "hint_room_name"
+role = "host"
+scope = "room"
+optional = true
+
+[[fields]]
+key = "capacity"
+live = true
+kind = "integer"
+min = 2
+max = 17
+label = "field_capacity"
+default = "8"
+role = "host"
+scope = "room"
+
+[[fields]]
+key = "roomPassword"
+purpose = "room_password"
+live = true
+kind = "secret"
+label = "field_room_password"
+scope = "room"
+optional = true
+
+[[fields]]
+key = "passwordAttempts"
+kind = "integer"
+label = "field_attempts"
+hint = "hint_attempts"
+group = "group_access"
+scope = "settings"
+role = "host"
+min = 1
+max = 10
+default = "5"
+
+[[fields]]
+key = "passwordWindow"
+kind = "integer"
+label = "field_window"
+hint = "hint_window"
+group = "group_access"
+scope = "settings"
+role = "host"
+min = 10
+max = 600
+default = "60"
+
+[[fields]]
 key = "bindAddress"
 when = { mode = "ports" }
 kind = "text"
@@ -79,6 +143,12 @@ group = "group_guest"
 default = "true"
 
 [errors]
+room = "error_room"
+full = "error_full"
+locked = "error_locked"
+kicked = "error_kicked"
+banned = "error_banned"
+retry = "error_retry"
 modeMismatch = "error_mode_mismatch"
 adapter = "error_adapter"
 elevation = "error_elevation"

@@ -1,5 +1,21 @@
 # Meridian-Tailscale 更新日志 / Changelog
 
+## v0.2.0
+
+### 中文
+
+- 房间新增聊天和成员管理。
+- 房主可修改房间名称、人数上限和密码。
+- 成员列表显示连接方式，支持全员或单人端到端测速。
+- 双方需更新插件，使用 TS2 或 TSL2 邀请码。
+
+### English
+
+- Rooms now support chat and member management.
+- Hosts can edit the room name, player limit and password.
+- The member list shows connection paths and supports end-to-end latency tests for one or all peers.
+- Update the plugin on both ends and use TS2 or TSL2 invites.
+
 ## v0.1.1
 
 ### 中文

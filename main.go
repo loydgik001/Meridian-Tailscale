@@ -22,8 +22,12 @@ import (
 
 var output = json.NewEncoder(os.Stdout)
 
-func account(name string) error {
-	return output.Encode(map[string]any{"event": "account", "online": name != "", "name": name})
+func account(name, avatar string) error {
+	event := map[string]any{"event": "account", "online": name != "", "name": name}
+	if u, err := url.Parse(avatar); err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil {
+		event["avatar"] = map[string]string{"url": u.String()}
+	}
+	return output.Encode(event)
 }
 
 func loginURL(raw string) bool {
@@ -75,7 +79,7 @@ func run() error {
 	mode := os.Args[1]
 	if mode != "login" {
 		if _, err := os.Stat(filepath.Join(dir, "tailscaled.state")); os.IsNotExist(err) {
-			return account("")
+			return account("", "")
 		}
 	}
 	limit := 20 * time.Second
@@ -103,14 +107,14 @@ func run() error {
 		if err := client.Logout(ctx); err != nil {
 			return err
 		}
-		return account("")
+		return account("", "")
 	}
 	status, err := awaitStatus(ctx, client, mode == "login")
 	if err != nil {
 		return err
 	}
 	if status == nil {
-		return account("")
+		return account("", "")
 	}
 	switch mode {
 	case "account", "login":
@@ -122,7 +126,7 @@ func run() error {
 		if name == "" {
 			name = status.Self.HostName
 		}
-		return account(name)
+		return account(name, profile.ProfilePicURL)
 	case "host", "join":
 		scanner := bufio.NewScanner(os.Stdin)
 		if !scanner.Scan() {
@@ -140,12 +144,12 @@ func run() error {
 			if !self.IsValid() {
 				return errors.New("address")
 			}
-			return bridge(node, netip.AddrPortFrom(self, overlayPort), dst, true)
+			return bridge(node, client, status.Self, netip.AddrPortFrom(self, overlayPort), dst, true)
 		}
 		if !knownPeer(status, dst) {
 			return output.Encode(map[string]string{"event": "error", "code": "unreachable"})
 		}
-		return bridge(node, netip.MustParseAddrPort("127.0.0.1:0"), dst, false)
+		return bridge(node, client, status.Self, netip.MustParseAddrPort("127.0.0.1:0"), dst, false)
 	}
 	return errors.New("mode")
 }

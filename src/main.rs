@@ -1,76 +1,61 @@
-mod room;
+mod invite;
 #[cfg(test)]
 mod tests;
 mod transport;
 
+use invite::Invite;
 use multiplayer_sdk::{
-    Commands, Link, Request, Result, Role,
+    Commands, Request, Result, Role,
     capabilities::Purpose,
-    forwarding::{Guest, share_ports},
-    lan::Lan,
-    peers, ready,
+    room::{self, overlay},
 };
-use std::{env, fs, net::SocketAddr, path::PathBuf};
-use tokio::{
-    net::{TcpListener, UdpSocket},
-    sync::mpsc,
-};
+use std::{env, fs, path::PathBuf};
+use tokio::{net::TcpStream, sync::mpsc};
 
-const LOCAL: &str = "127.0.0.1";
-
-async fn sockets() -> Result<(TcpListener, UdpSocket, SocketAddr)> {
-    let tcp = TcpListener::bind((LOCAL, 0)).await.map_err(|_| "bind")?;
-    let address = tcp.local_addr().map_err(|_| "bind")?;
-    let udp = UdpSocket::bind(address).await.map_err(|_| "bind")?;
-    Ok((tcp, udp, address))
-}
-
-async fn connect<F: Future<Output = Result<()>>>(
-    invite: room::Invite,
-    guest: impl FnOnce(Link) -> F,
-) -> Result<()> {
-    let (mut child, local) = transport::open("join", invite.address).await?;
-    tokio::select! {
-        _ = child.wait() => Err("transport"),
-        result = room::join(local, invite, guest) => result,
-    }
-}
-
-async fn session(request: Request, commands: Commands) -> Result<()> {
+async fn session(transport: &transport::Tsnet, request: Request, commands: Commands) -> Result<()> {
     if request.plugin != "tailscale" {
         return Err("protocol");
     }
+    let request = &request;
     match request.role {
         Role::Host => {
-            let lan = request.lan.then(|| Lan::new(&request)).transpose()?;
-            let (tcp, udp, address) = sockets().await?;
-            let (mut child, remote) = transport::open("host", address).await?;
-            let invite = room::Invite::new(remote, request.lan)?;
-            let (connections, incoming) = mpsc::channel(32);
-            let host = async {
-                if let Some(lan) = lan {
-                    lan.host(invite.code(), incoming, || {}).await
-                } else {
-                    ready(Some(&invite.code()), &remote.ip().to_string());
-                    share_ports(request.ports, incoming, commands).await
-                }
+            let (tcp, udp, address) = overlay::sockets().await?;
+            let (bridge, remote, node) = transport.open("host", address).await?;
+            let invite = Invite::new(remote, request.lan)?;
+            let (connections, incoming) = mpsc::channel(room::MAX_PEERS);
+            let peers = node.clone();
+            let identify = async move |socket: &mut TcpStream| {
+                let port = socket.peer_addr().map_err(|_| "transport")?.port();
+                peers.identify(port).await
             };
+            let display = remote.ip().to_string();
+            let host = room::run(request, commands, &display, async move |commands| {
+                room::host(node, invite.code(), incoming, request, commands).await
+            });
             tokio::select! {
-                _ = child.wait() => Err("transport"),
-                result = room::host(tcp, udp, invite, connections) => result,
+                result = bridge => result,
+                result = overlay::host(tcp, udp, invite.key, request.lan, connections, identify) => result,
                 result = host => result,
             }
         }
         Role::Join => {
             let field = request.purpose(Purpose::InviteCode).ok_or("invite")?;
-            let invite =
-                room::Invite::parse(request.value(field).map_err(|_| "invite")?, request.lan)?;
-            if request.lan {
-                let lan = Lan::new(&request)?;
-                connect(invite, |link| lan.join(link, || peers(1))).await
-            } else {
-                let guest = Guest::new(&request, commands)?;
-                connect(invite, |link| guest.run(link, || peers(1), None)).await
+            let invite = Invite::parse(request.value(field).map_err(|_| "invite")?, request.lan)?;
+            let (bridge, local, node) = transport.open("join", invite.address).await?;
+            let peers = node.clone();
+            let identify = async move |socket: &mut TcpStream| {
+                let port = socket.local_addr().map_err(|_| "transport")?.port();
+                peers.identify(port).await
+            };
+            let guest = async move |host, connection| {
+                room::run(request, commands, "", async move |commands| {
+                    room::join(node, host, invite.code(), connection, request, commands).await
+                })
+                .await
+            };
+            tokio::select! {
+                result = bridge => result,
+                result = overlay::join(local, invite.key, request.lan, identify, guest) => result,
             }
         }
     }
@@ -95,5 +80,8 @@ fn lock_node() -> Result<fs::File> {
 
 fn main() {
     let _lock = lock_node().unwrap_or_else(|code| multiplayer_sdk::fail(code));
-    multiplayer_sdk::run_plugin(transport::Tsnet, session);
+    let transport = transport::Tsnet::default();
+    multiplayer_sdk::run_plugin(&transport, |request, commands| {
+        session(&transport, request, commands)
+    });
 }

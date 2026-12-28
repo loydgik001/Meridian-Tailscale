@@ -5,9 +5,12 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
+	"tailscale.com/client/local"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 )
 
@@ -18,7 +21,7 @@ const idle = 90 * time.Second
 type dialer func(context.Context, string, string) (net.Conn, error)
 
 // Both sides relay raw traffic. Only the Rust room controller interprets game ports.
-func bridge(node *tsnet.Server, bind, dst netip.AddrPort, host bool) error {
+func bridge(node *tsnet.Server, client *local.Client, self *ipnstate.PeerStatus, bind, dst netip.AddrPort, host bool) error {
 	listen, packet, dial := net.Listen, net.ListenPacket, dialer(node.Dial)
 	if host {
 		listen, packet, dial = node.Listen, node.ListenPacket, (&net.Dialer{}).DialContext
@@ -37,16 +40,42 @@ func bridge(node *tsnet.Server, bind, dst netip.AddrPort, host bool) error {
 		return err
 	}
 	defer udp.Close()
-	if err := output.Encode(map[string]string{"event": "transport", "address": addr.String()}); err != nil {
+	if err := output.Encode(map[string]any{
+		"event": "transport", "address": addr.String(), "id": self.NodeID, "name": nodeName(self),
+	}); err != nil {
 		return err
 	}
-	done := make(chan error, 2)
-	go func() { done <- streams(tcp, dst.String(), dial) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	links := newLinks(host)
+	drained := make(chan error, 1)
+	done := make(chan error, 3)
+	go func() { drained <- links.streams(tcp, dst.String(), dial) }()
 	go func() { done <- datagrams(udp, dst.String(), dial) }()
-	return <-done
+	go func() { done <- links.watch(ctx, client) }()
+	go func() {
+		_, err := io.Copy(io.Discard, os.Stdin)
+		done <- err
+	}()
+	select {
+	case err := <-drained:
+		return err
+	case err := <-done:
+		cancel()
+		tcp.Close()
+		// Rust drops the local room sockets first. Give their FINs time to reach
+		// the other nodes before closing the userspace TCP stack.
+		select {
+		case <-drained:
+		case <-time.After(1500 * time.Millisecond):
+		}
+		return err
+	}
 }
 
-func streams(listener net.Listener, dst string, dial dialer) error {
+func (links *activeLinks) streams(listener net.Listener, dst string, dial dialer) error {
+	var active sync.WaitGroup
+	defer active.Wait()
 	slots := make(chan struct{}, maxFlows)
 	for {
 		incoming, err := listener.Accept()
@@ -55,7 +84,7 @@ func streams(listener net.Listener, dst string, dial dialer) error {
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() {
+			active.Go(func() {
 				defer func() { <-slots }()
 				defer incoming.Close()
 				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -65,8 +94,9 @@ func streams(listener net.Listener, dst string, dial dialer) error {
 					return
 				}
 				defer next.Close()
+				defer links.track(incoming, next)()
 				relay(incoming, next)
-			}()
+			})
 		default:
 			incoming.Close()
 		}
